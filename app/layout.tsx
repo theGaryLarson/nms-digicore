@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 
 
 export const metadata: Metadata = {
-    title: "NMS Portal Glyph → HEX Calculator",
+    title: "NMS Glyph Calculator",
     description: "Compact keypad to convert No Man's Sky portal glyphs to hex with purple-system detection.",
 };
 

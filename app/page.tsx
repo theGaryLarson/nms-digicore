@@ -1,118 +1,64 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { computeGlyphOffset, computeGroups, cx, HEX_DIGITS, hexToDec, isPurpleSystem, MAX_GLYPHS } from "@/lib/util/helpers";
+import InfoCard from "@/app/components/InfoCard";
+import {createAudioCtx, decodeAudio, MECH_BASENAMES, MECH_EXTS, SoundMode} from "@/lib/util/audio";
 
-/**
- * This file is a standalone Next.js App Router page (app/page.tsx).
- * Fixes: previous error `Missing semicolon (6:19)` was caused by non-TSX content
- * being placed in the same file and/or a mismatched closing token. This file
- * contains **only valid TSX**, with all statements properly terminated.
- */
 
-// --- Data --------------------------------------------------------------
-const HEX_DIGITS = [
-  { d: "0", label: "Sunset" },
-  { d: "1", label: "Bird" },
-  { d: "2", label: "Face" },
-  { d: "3", label: "Diplo" },
-  { d: "4", label: "Balloon" },
-  { d: "5", label: "Boat" },
-  { d: "6", label: "Bug" },
-  { d: "7", label: "Dragonfly" },
-  { d: "8", label: "Spiral" },
-  { d: "9", label: "Hex" },
-  { d: "A", label: "Whale" },
-  { d: "B", label: "Ship" },
-  { d: "C", label: "Tree" },
-  { d: "D", label: "Rocket" },
-  { d: "E", label: "Tent" },
-  { d: "F", label: "Triforce" },
-] as const;
+// --- Sound plumbing -----------------------------------------------------
 
-// Sprite configuration — provide a 4x4 sheet (0..F) built from the two glyph columns
-const SPRITE_URL = "/glyph-sprite.png"; // replace with your sprite path or data URI
-const SPRITE_COLS = 4; // 4x4 grid
-
-const MAX_GLYPHS = 12; // P SSS YY ZZZ XXX
-
-// --- Utils --------------------------------------------------------------
-function hexToDec(hex: string): number {
-  if (!hex) return 0;
-  return parseInt(hex, 16);
-}
-
-function cx(...c: Array<string | false | null | undefined>): string {
-  return c.filter(Boolean).join(" ");
-}
-
-function spriteStyle(index: number): React.CSSProperties {
-  // assumes a square 4x4 sprite, ordered 0..F left→right, top→bottom
-  const row = Math.floor(index / SPRITE_COLS);
-  const col = index % SPRITE_COLS;
-  const posX = (col / (SPRITE_COLS - 1)) * 100;
-  const posY = (row / (SPRITE_COLS - 1)) * 100;
-  return {
-    backgroundImage: `url(${SPRITE_URL})`,
-    backgroundRepeat: "no-repeat",
-    backgroundSize: `${SPRITE_COLS * 100}% ${SPRITE_COLS * 100}%`,
-    backgroundPosition: `${posX}% ${posY}%`,
-  };
-}
-
-// Purple system IDs as per Worlds Part II (SSI 0x3E8–0x429)
-function isPurpleSystem(sssHex?: string): boolean {
-  if (!sssHex || sssHex.length === 0) return false;
-  const dec = parseInt(sssHex, 16);
-  return dec >= 0x3e8 && dec <= 0x429; // inclusive
-}
-
-// Pure function so we can test grouping deterministically
-function computeGroups(hex: string) {
-  const all = (hex + "".padEnd(MAX_GLYPHS - hex.length, " ")).slice(0, MAX_GLYPHS);
-  return {
-    P: all.slice(0, 1).trim(),
-    SSS: all.slice(1, 4).trim(),
-    YY: all.slice(4, 6).trim(),
-    ZZZ: all.slice(6, 9).trim(),
-    XXX: all.slice(9, 12).trim(),
-  } as const;
-}
-
-// --- Presentational subcomponent --------------------------------------
-function InfoCard({ title, value, dec, badge }: { title: string; value?: string; dec?: number | false; badge?: string }) {
-  return (
-      <div className="rounded-lg bg-slate-800/60 border border-slate-700 p-2">
-        <div className="text-[10px] uppercase tracking-wide text-slate-400">{title}</div>
-        <div className="flex items-end gap-2">
-          <div className="font-mono text-lg">{value}</div>
-          {dec !== undefined && dec !== null && value && (
-              <div className="text-xs text-slate-400">(dec {dec})</div>
-          )}
-        </div>
-        {badge && (
-            <div className="mt-1 inline-flex items-center px-2 py-[2px] rounded bg-fuchsia-900/40 border border-fuchsia-700 text-[10px] text-fuchsia-200">{badge}</div>
-        )}
-      </div>
-  );
-}
-
-// --- Main component -----------------------------------------------------
 export default function Page() {
   const [glyphs, setGlyphs] = useState<string[]>([]); // array of hex chars
   const [muted, setMuted] = useState(false);
-  const [useSprites, setUseSprites] = useState(true);
+  const [useGlyphFont, setUseGlyphFont] = useState(true);
+  const [soundMode, setSoundMode] = useState<SoundMode>("mech");
+
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const masterGainRef = useRef<GainNode | null>(null);
+  const mechBuffersRef = useRef<AudioBuffer[]>([]);
+  const [volume, setVolume] = useState(0.85); // master volume 0..1
 
-  const groups = useMemo(() => computeGroups(glyphs.join("")), [glyphs]);
-  const hexString = useMemo(() => glyphs.join("").padEnd(MAX_GLYPHS, "_"), [glyphs]);
+  const groups = computeGroups(glyphs.join(""));
+  const hexString = glyphs.join("").padEnd(MAX_GLYPHS, "_");
 
-  function playClick(): void {
-    if (muted) return;
-    if (typeof window === "undefined") return; // SSR guard
-    if (!audioCtxRef.current) {
-      const Ctx = (window).AudioContext || (window).webkitAudioContext;
-      audioCtxRef.current = new Ctx();
+  // Lazy-load mechanical samples after first user interaction (reduces cold-start work)
+  const ensureAudioReady = async () => {
+    if (typeof window === "undefined") return;
+    if (!audioCtxRef.current) audioCtxRef.current = createAudioCtx();
+    const ctx = audioCtxRef.current;
+    if (ctx.state === "suspended") { try { await ctx.resume(); } catch {} }
+
+    // Create a single master gain and connect to destination
+    if (!masterGainRef.current) {
+      const mg = ctx.createGain();
+      mg.gain.value = volume;
+      mg.connect(ctx.destination);
+      masterGainRef.current = mg;
     }
+
+    if (!mechBuffersRef.current.length) {
+      const buffs: AudioBuffer[] = [];
+      for (const base of MECH_BASENAMES) {
+        let decoded: AudioBuffer | null = null;
+        for (const ext of MECH_EXTS) {
+          try {
+            const url = `/audio/keyboard/mech/${base}.${ext}`;
+            const res = await fetch(url);
+            if (!res.ok) continue;
+            const ab = await res.arrayBuffer();
+            decoded = await decodeAudio(ctx, ab);
+            break; // first format that decodes wins
+          } catch {}
+        }
+        if (decoded) buffs.push(decoded);
+      }
+      mechBuffersRef.current = buffs;
+    }
+  };
+
+  function playBeep() {
+    if (!audioCtxRef.current) audioCtxRef.current = createAudioCtx();
     const ctx = audioCtxRef.current!;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -120,46 +66,93 @@ export default function Page() {
     osc.frequency.value = 880; // clicky blip
     gain.gain.value = 0.08;
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(masterGainRef.current ?? ctx.destination);
     osc.start();
-    setTimeout(() => {
-      osc.stop();
-      osc.disconnect();
-      gain.disconnect();
-    }, 75);
+    setTimeout(() => { osc.stop(); osc.disconnect(); gain.disconnect(); }, 75);
   }
 
-  function onPress(d: string): void {
-    if (glyphs.length >= MAX_GLYPHS) return;
-    playClick();
-    setGlyphs((g) => [...g, d]);
+  function playMech() {
+    const ctx = audioCtxRef.current!;
+    const bufs = mechBuffersRef.current;
+    if (!bufs.length) { playBeep(); return; }
+    const idx = (Math.random() * bufs.length) | 0;
+    const src = ctx.createBufferSource();
+    src.buffer = bufs[idx];
+    src.playbackRate.value = 0.97 + Math.random() * 0.06; // ±3% pitch var
+
+    const gain = ctx.createGain();
+    gain.gain.value = 0.4 + Math.random() * 0.2; // slight loudness var
+
+    const hpf = ctx.createBiquadFilter();
+    hpf.type = "highpass";
+    hpf.frequency.value = 200;
+
+    const panner = (ctx).createStereoPanner() as StereoPannerNode;
+    if (panner) panner.pan.value = (Math.random() * 0.4 - 0.2);
+
+    src.connect(hpf);
+    if (panner) { hpf.connect(panner); panner.connect(gain); } else { hpf.connect(gain); }
+    gain.connect(masterGainRef.current ?? ctx.destination);
+
+    const now = ctx.currentTime;
+    gain.gain.setValueAtTime(gain.gain.value, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
+
+    src.start();
   }
+
+ async function playClick(): Promise<void> {
+    if (muted) return;
+    await ensureAudioReady();
+    if (!audioCtxRef.current) return;
+    if (soundMode === "mech") { playMech(); } else { playBeep(); }
+  }
+
+  function onPress(d: string): void { if (glyphs.length < MAX_GLYPHS) { playClick(); setGlyphs((g) => [...g, d]); } }
   function onBackspace(): void { playClick(); setGlyphs((g) => g.slice(0, -1)); }
   function onClear(): void { playClick(); setGlyphs([]); }
 
   // --- Dev sanity tests (console) --------------------------------------
   useEffect(() => {
     try {
-      // Existing tests
+      // Existing tests (from utils)
       console.assert(hexToDec("A") === 10, "hexToDec A -> 10");
       console.assert(hexToDec("0") === 0, "hexToDec 0 -> 0");
-      console.assert(isPurpleSystem("3E8") === true, "purple lower bound");
-      console.assert(isPurpleSystem("429") === true, "purple upper bound");
-      console.assert(isPurpleSystem("3E7") === false, "below purple range");
-      console.assert(isPurpleSystem("42A") === false, "above purple range");
+      console.assert(isPurpleSystem("3E8"), "purple lower bound");
+      console.assert(isPurpleSystem("429"), "purple upper bound");
+      console.assert(!isPurpleSystem("3E7"), "below purple range");
+      console.assert(!isPurpleSystem("42A"), "above purple range");
 
-      // Added tests
+      // Grouping tests
       const g1 = computeGroups("0123456789AB");
       console.assert(g1.P === "0" && g1.SSS === "123" && g1.YY === "45" && g1.ZZZ === "678" && g1.XXX === "9AB", "grouping 0123456789AB");
       const g2 = computeGroups("F");
       console.assert(g2.P === "F" && g2.SSS === "" && g2.YY === "" && g2.ZZZ === "" && g2.XXX === "", "grouping single char F");
-      console.assert("ABC".padEnd(5, "_") === "ABC__", "padEnd sanity");
-      console.assert(!isPurpleSystem(undefined), "purple undefined false");
-      // New: ensure spriteStyle returns positional properties
-      const s = spriteStyle(5);
-      console.assert(typeof s.backgroundPosition === "string", "spriteStyle bg position string");
+      const g0 = computeGroups("");
+      console.assert(g0.P === "" && g0.SSS === "" && g0.YY === "" && g0.ZZZ === "" && g0.XXX === "", "grouping empty");
+
+      // Offset helper sanity
+      const off0 = computeGlyphOffset(0);
+      console.assert(off0.row === 0 && off0.col === 0 && off0.posX === 0 && off0.posY === 0, "offset origin");
+      const off5 = computeGlyphOffset(5);
+      console.assert(off5.row === 1 && off5.col === 1 && off5.posX > 0 && off5.posY > 0, "offset center");
+
+      // Mech filenames generation sanity
+      console.assert(HEX_DIGITS.length === 16 && MAX_GLYPHS === 12, "util constants");
+      console.assert(MECH_BASENAMES.length === 32 && MECH_BASENAMES[0] === "keypress-001" && MECH_BASENAMES[31] === "keypress-032", "mech basenames");
+      console.assert(MECH_EXTS[0] === "wav", "ext order");
+      console.assert(volume >= 0 && volume <= 1, "volume in range 0..1");
     } catch {}
   }, []);
+
+  // Keep master volume synced when user moves the slider
+  useEffect(() => {
+    const mg = masterGainRef.current;
+    const ctx = audioCtxRef.current;
+    if (mg && ctx) {
+      mg.gain.setTargetAtTime(volume, ctx.currentTime, 0.01);
+      }
+    }, [volume]);
 
   return (
       <div className="min-h-screen w-full text-slate-100 flex items-center justify-center p-4">
@@ -168,14 +161,10 @@ export default function Page() {
           <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 shadow-lg">
             <div className="text-xs tracking-wide text-slate-400 mb-1">PORTAL ADDRESS (GLYPHS → HEX)</div>
             <div className="font-mono text-2xl md:text-3xl bg-black/40 rounded-lg p-3 select-all">
-              {hexString.slice(0, 1)}
-              <span className="opacity-50"> </span>
-              {hexString.slice(1, 4)}
-              <span className="opacity-50"> </span>
-              {hexString.slice(4, 6)}
-              <span className="opacity-50"> </span>
-              {hexString.slice(6, 9)}
-              <span className="opacity-50"> </span>
+              {hexString.slice(0, 1)}<span className="opacity-50"> </span>
+              {hexString.slice(1, 4)}<span className="opacity-50"> </span>
+              {hexString.slice(4, 6)}<span className="opacity-50"> </span>
+              {hexString.slice(6, 9)}<span className="opacity-50"> </span>
               {hexString.slice(9, 12)}
             </div>
 
@@ -194,20 +183,51 @@ export default function Page() {
             )}
 
             <div className="mt-3 flex items-center gap-2 text-xs">
-              <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={muted} onChange={(e) => setMuted(e.target.checked)} />Mute clicks</label>
-              <label className="flex items-center gap-2 cursor-pointer"><input type="checkbox" checked={useSprites} onChange={(e) => setUseSprites(e.target.checked)} />Show glyph icons</label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={muted} onChange={(e) => setMuted(e.target.checked)}/>
+                Mute
+              </label>
+              <label className="flex items-center gap-2">
+                Sound
+                <select
+                    className="bg-slate-800 border border-slate-700 rounded px-2 py-1"
+                    value={soundMode}
+                    onChange={(e) => setSoundMode(e.target.value as SoundMode)}
+                >
+                  <option value="mech">Mechanical</option>
+                  <option value="beep">Beep</option>
+                </select>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={useGlyphFont} onChange={(e) => setUseGlyphFont(e.target.checked)}/>
+                Use glyph font
+              </label>
               <div className="ml-auto flex gap-2">
-                <button onClick={onBackspace} className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700">⌫</button>
-                <button onClick={onClear} className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700">Reset</button>
+                <button onClick={onBackspace} className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700">  ⌫
+                </button>
+                <button onClick={onClear} className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700">Reset
+                </button>
               </div>
             </div>
+            <label className="flex items-center gap-2 w-40">
+              Vol
+              <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(volume * 100)}
+                  onChange={(e) => setVolume(Number((e.target as HTMLInputElement).value) / 100)}
+                  className="w-full accent-fuchsia-500"
+              />
+              <span className="tabular-nums w-8 text-right">{Math.round(volume * 100)}</span>
+            </label>
           </div>
 
           {/* Keypad */}
           <div className="rounded-2xl bg-slate-900 border border-slate-800 p-3 shadow-lg">
             <div className="text-xs tracking-wide text-slate-400 mb-2">GLYPH KEYPAD</div>
             <div className="grid grid-cols-4 gap-2">
-              {HEX_DIGITS.map(({ d, label }, idx) => (
+              {HEX_DIGITS.map(({d, label}) => (
                   <button
                       key={d}
                       onClick={() => onPress(d)}
@@ -216,9 +236,9 @@ export default function Page() {
                   >
                     {/* Top label */}
                     <div className="absolute top-1 left-1 right-1 text-[10px] uppercase tracking-wider text-slate-400 text-center pointer-events-none">{label}</div>
-                    {/* Center icon / fallback */}
-                    {useSprites ? (
-                        <div className="w-[64%] h-[64%] rounded-md" style={spriteStyle(idx)} />
+                    {/* Center icon via webfont, or minimal fallback box */}
+                    {useGlyphFont ? (
+                        <span aria-hidden className="nms-glyph text-4xl md:text-5xl leading-none select-none">{d}</span>
                     ) : (
                         <div className="w-[64%] h-[64%] rounded-md border border-slate-700/40" />
                     )}
@@ -236,7 +256,7 @@ export default function Page() {
 
         {/* Footer */}
         <div className="fixed bottom-2 text-[10px] text-slate-400 opacity-80">
-          Compact calculator UI • Clicks blip locally (no assets) • Paste/export the 12‑digit HEX above.
+          Compact calculator UI • Mechanical key sounds • Paste/export the 12‑digit HEX above.
         </div>
       </div>
   );
