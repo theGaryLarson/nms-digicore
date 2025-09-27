@@ -140,7 +140,7 @@ export default function Page() {
       // Mech filenames generation sanity
       console.assert(HEX_DIGITS.length === 16 && MAX_GLYPHS === 12, "util constants");
       console.assert(MECH_BASENAMES.length === 32 && MECH_BASENAMES[0] === "keypress-001" && MECH_BASENAMES[31] === "keypress-032", "mech basenames");
-      console.assert(MECH_EXTS[0] === "wav", "ext order");
+      console.assert(MECH_EXTS[0] === "ogg" && MECH_EXTS[1] === "wav", "ext order");
       console.assert(volume >= 0 && volume <= 1, "volume in range 0..1");
     } catch {}
   }, []);
@@ -160,12 +160,30 @@ export default function Page() {
           {/* Display */}
           <div className="rounded-2xl bg-slate-900 border border-slate-800 p-4 shadow-lg">
             <div className="text-xs tracking-wide text-slate-400 mb-1">PORTAL ADDRESS (GLYPHS → HEX)</div>
-            <div className="font-mono text-2xl md:text-3xl bg-black/40 rounded-lg p-3 select-all">
-              {hexString.slice(0, 1)}<span className="opacity-50"> </span>
-              {hexString.slice(1, 4)}<span className="opacity-50"> </span>
-              {hexString.slice(4, 6)}<span className="opacity-50"> </span>
-              {hexString.slice(6, 9)}<span className="opacity-50"> </span>
-              {hexString.slice(9, 12)}
+            <div className="bg-black/40 rounded-lg p-3">
+              <div className="flex items-end">
+                {Array.from({ length: MAX_GLYPHS }).map((_, i) => {
+                  const d = glyphs[i]; // entered hex digit (0–F) or undefined
+                  const showSpacer = i === 0 || i === 3 || i === 5 || i === 8; // P | SSS | YY | ZZZ | XXX
+                  return (
+                        <React.Fragment key={i}>
+                            <div className="w-10 md:w-11 flex flex-col items-center mx-[2px]">
+                              {/* Glyph icon (font) or subtle placeholder */}
+                              {useGlyphFont && d ? (
+                                  <span aria-hidden className="nms-glyph text-2xl md:text-3xl leading-none select-none">{d}</span>
+                                ) : (
+                                  <div className="w-6 h-6 md:w-7 md:h-7 rounded border border-slate-700/50 bg-slate-800/40" />
+                                )}
+                              {/* Hex label underneath */}
+                              <div className="font-mono text-xs md:text-sm mt-1 text-slate-200/90">
+                                {d ?? "_"}
+                              </div>
+                            </div>
+                            {showSpacer && <div className="w-2" />}
+                          </React.Fragment>
+                      );
+                })}
+              </div>
             </div>
 
             <div className="mt-4 grid grid-cols-2 gap-2 text-sm">
