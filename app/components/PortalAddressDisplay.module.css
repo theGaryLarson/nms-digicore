@@ -1,0 +1,46 @@
+.wrap {}
+
+/* 12 slots across the full width, very small gaps to keep it “tight” */
+.strip {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 4px;
+    align-items: end;
+}
+
+@media (min-width: 768px) {
+    .strip { gap: 6px; }
+}
+
+/* Each slot = glyph on top, hex label below, centered */
+.cell {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+/* Compact, responsive glyph size that won’t blow the layout */
+.glyph {
+    /* Keep it snug on phones, scale nicely up to desktop */
+    font-size: clamp(20px, 3.4vw, 40px);
+    line-height: 1;
+}
+
+/* Subtle placeholder box for empty slots */
+.placeholder {
+    width: clamp(18px, 2.6vw, 26px);
+    height: clamp(18px, 2.6vw, 26px);
+    border-radius: 6px;
+    border: 1px solid rgba(100,116,139,0.5); /* slate-500/50 */
+    background: rgba(30,41,59,0.4);          /* slate-800/40 */
+}
+
+/* Hex label under each glyph */
+.hex {
+    margin-top: 4px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: clamp(10px, 1.5vw, 14px);
+    color: rgba(226,232,240,0.9); /* slate-200/90 */
+    letter-spacing: 0.02em;
+}
