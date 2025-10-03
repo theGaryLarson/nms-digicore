@@ -19,12 +19,12 @@ A Next.js + TypeScript app for working with No Man’s Sky glyph/portal addresse
 
 ```bash
 # Node 18+ recommended
-pnpm i    # or: npm i / yarn
+npm i
 
-pnpm dev  # next dev
-pnpm build && pnpm start  # production
-pnpm lint
-pnpm typecheck
+npm run dev                 # next dev
+npm run build && npm start  # production
+npm run lint
+npm run typecheck
 ```
 
 The app uses the **Next.js app router**. Tailwind is configured via `globals.css` plus a tiny module for the address display spacing.
@@ -35,6 +35,7 @@ The app uses the **Next.js app router**. Tailwind is configured via `globals.css
 
 ```
 app/
+  globals.css                      # Tailwind + shared panel/keycap helpers
   components/
     AddressDetailsPanel.tsx        # InfoCards + Converter at the bottom
     CoordinateConverterPanel.tsx   # Editable rows; converts back to glyphs
@@ -50,8 +51,6 @@ lib/
 public/
   audio/keyboard/mech/*            # Optional keypress fx (ogg/wav)
   fonts/NMS-Glyphs-Mono.(woff2|ttf)
-styles/
-  globals.css                      # Tailwind + shared panel/keycap helpers
 ```
 
 ---
