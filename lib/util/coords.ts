@@ -1,5 +1,3 @@
-/* eslint-disable no-bitwise */
-
 /**
  * NMS coordinate conversion helpers.
  * Sources:
@@ -135,7 +133,9 @@ export function portalHexToGlyphs(hex12: string): number[] {
     return [...packed].map(c => parseInt(c,16));
 }
 
-/** purple-system detector */
-export function isPurpleSystemIndex(sss: number): boolean {
-    return sss >= 0x3E8 && sss <= 0x429;
+/** purple-system detector */ // Purple system IDs as per Worlds Part II (SSI 0x3E8–0x429)
+export function isPurpleSystem(sssHex?: string): boolean {
+    if (!sssHex || sssHex.length === 0) return false;
+    const dec = parseInt(sssHex, 16);
+    return dec >= 0x3e8 && dec <= 0x429; // inclusive
 }
