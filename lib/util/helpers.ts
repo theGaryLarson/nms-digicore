@@ -1,28 +1,48 @@
 // --- Data --------------------------------------------------------------
-export const HEX_DIGITS = [
-    { d: "0", label: "Sunset" },
-    { d: "1", label: "Bird" },
-    { d: "2", label: "Face" },
-    { d: "3", label: "Diplo" },
-    { d: "4", label: "Eclipse" },
-    { d: "5", label: "Balloon" },
-    { d: "6", label: "Boat" },
-    { d: "7", label: "Bug" },
-    { d: "8", label: "Dragonfly" },
-    { d: "9", label: "Galaxy" },
-    { d: "A", label: "Voxel" },
-    { d: "B", label: "Fish" },
-    { d: "C", label: "Tent" },
-    { d: "D", label: "Rocket" },
-    { d: "E", label: "Tree" },
-    { d: "F", label: "Atlas" },
-] as const;
 
 export const MAX_GLYPHS = 12; // P SSS YY ZZZ XXX
 
+// Deterministic order for keypad/grid rendering
+
+export const GLYPH_ORDER = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'
+] as const;
+
+export type GlyphDigit = typeof GLYPH_ORDER[number];
+
+export const HEX_DIGIT_LABEL: Record<GlyphDigit, string> = {
+    '0': 'Sunset',
+    '1': 'Bird',
+    '2': 'Face',
+    '3': 'Diplo',
+    '4': 'Eclipse',
+    '5': 'Balloon',
+    '6': 'Boat',
+    '7': 'Bug',
+    '8': 'Dragonfly',
+    '9': 'Galaxy',
+    'A': 'Voxel',
+    'B': 'Fish',
+    'C': 'Tent',
+    'D': 'Rocket',
+    'E': 'Tree',
+    'F': 'Atlas',
+};
+
+// Optional: if other parts of the app still expect an array
+type HexDigitEntry = { d: GlyphDigit; label: string };
+
+export const HEX_DIGITS: ReadonlyArray<HexDigitEntry> =
+    GLYPH_ORDER.map((d) => ({d, label: HEX_DIGIT_LABEL[d]}));
+
 // --- Utils --------------------------------------------------------------
-export function hexToDec(hex: string): number { return hex ? parseInt(hex, 16) : 0; }
-export function cx(...c: Array<string | false | null | undefined>): string { return c.filter(Boolean).join(" "); }
+export function hexToDec(hex: string): number {
+    return hex ? parseInt(hex, 16) : 0;
+}
+
+export function cx(...c: Array<string | false | null | undefined>): string {
+    return c.filter(Boolean).join(" ");
+}
 
 // Offset helper kept for future features (grid math / animations)
 export function computeGlyphOffset(index: number) {
@@ -31,14 +51,7 @@ export function computeGlyphOffset(index: number) {
     const col = index % cols;
     const posX = col / (cols - 1); // 0..1
     const posY = row / (cols - 1); // 0..1
-    return { row, col, posX, posY } as const;
-}
-
-// Purple system IDs as per Worlds Part II (SSI 0x3E8–0x429)
-export function isPurpleSystem(sssHex?: string): boolean {
-    if (!sssHex || sssHex.length === 0) return false;
-    const dec = parseInt(sssHex, 16);
-    return dec >= 0x3e8 && dec <= 0x429; // inclusive
+    return {row, col, posX, posY} as const;
 }
 
 // Pure function so we can test grouping deterministically
