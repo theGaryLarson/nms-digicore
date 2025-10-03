@@ -2,29 +2,21 @@
 @tailwind/preflight;
 @tailwind utilities;
 
-
-/* Optional: subtle body theming & selection color */
-:root{
-  --bg:#0b1220; --text:#e5e7eb;
-}
+:root{ --bg:#0b1220; --text:#e5e7eb; }
 html,body{height:100%}
 body{background:var(--bg); color:var(--text)}
 ::selection{background:#7c3aed33}
 
 @font-face {
   font-family: "NMSGlyphs";
-  src:
-    /* later drop in woff2; it will be preferred by browsers */
-          url("/fonts/NMS-Glyphs-Mono.woff2") format("woff2"),
-          url("/fonts/NMS-Glyphs-Mono.ttf") format("truetype");
+  src: url("/fonts/NMS-Glyphs-Mono.woff2") format("woff2"),
+  url("/fonts/NMS-Glyphs-Mono.ttf") format("truetype");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
-  /* Only digits 0-9 and A-F; expand if your font maps others */
   unicode-range: U+0030-0039, U+0041-0046;
 }
 
-/* helper class used in your keypad */
 .nms-glyph {
   font-family: "NMSGlyphs", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-weight: 400;
@@ -34,4 +26,31 @@ body{background:var(--bg); color:var(--text)}
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   line-height: 1;
+}
+
+/* let the glyph fill the keycap */
+.keycap {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+}
+
+.keycap .keycap-glyph {
+  font-size: clamp(34px, 6.2vw, 72px);
+}
+
+@media (min-width: 768px) {
+  .keycap .keycap-glyph {
+    font-size: clamp(40px, 4.8vw, 84px);
+  }
+}
+
+/* Compact panels so everything fits above the fold */
+.panel {
+  @apply rounded-2xl bg-slate-900 border border-slate-800 shadow-lg;
+}
+.panel-pad {
+  @apply p-3 md:p-4;
+}
+.panel-gap {
+  @apply gap-1.5 md:gap-1.5;
 }
