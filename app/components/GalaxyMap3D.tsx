@@ -2,18 +2,13 @@
 
 import * as React from "react";
 import * as THREE from "three";
-import {OrbitControls} from "three/examples/jsm/controls/OrbitControls.js";
-import {parsePortalHex, portalPartsToGalactic, PortalParts} from "@/lib/util/coords";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { parsePortalHex, portalPartsToGalactic, PortalParts } from "@/lib/util/coords";
+import { logRendererInfo } from "@/lib/util/rendererInfo";
 
-/**
- * World scaling:
- * - Game galactic ranges: X/Z = 0..4095, Y = 0..255 (signal-booster/corner origin).
- * - We center the galaxy at (0,0,0) by subtracting (2048,128,2048).
- * - To keep proportions visually cubic, we multiply Y by 16 (since 4096/256 = 16).
- */
-const HALF_XZ = 2048;
-const HALF_Y = 128;
-const Y_STRETCH = 16; // make the box visually “cubic”
+/** Galaxy extents (signal-booster / corner origin) */
+const HALF_XZ = 2048; // X/Z are 0..4095 → centered at ±2048
+const HALF_Y  = 128;  // Y is 0..255   → centered at ±128
 
 type PointInput =
     | { id?: string; hex12: string; color?: string }
@@ -22,23 +17,96 @@ type PointInput =
 type Props = {
     height?: number;
     points?: PointInput[];
-    background?: number;   // hex color
+    background?: number;
     showGrid?: boolean;
     showBox?: boolean;
+    /** Called periodically with the current FPS (rounded). */
+    onFpsAction?: (fps: number) => void;
+    /** Optional vertical scale. Default 1 to match in-game proportions. */
+    yScale?: number;
+};
+
+/** Minimal renderer interface used by both WebGPU and WebGL renderers */
+type CompatibleRenderer = {
+    domElement: HTMLCanvasElement;
+    setPixelRatio: (n: number) => void;
+    setSize: (w: number, h: number) => void;
+    render: (scene: THREE.Scene, camera: THREE.Camera) => void;
+    dispose: () => void;
+};
+
+type WebGPUCtor = new (params: { canvas: HTMLCanvasElement }) => CompatibleRenderer & {
+    init: () => Promise<void>;
 };
 
 function galacticFromHex(hex12: string) {
-    // parsePortalHex expects portal (center-origin) parts; portalPartsToGalactic returns corner-origin (SB) coords.
-    const parts: PortalParts = parsePortalHex(hex12);
-    return portalPartsToGalactic(parts);
+    const parts: PortalParts = parsePortalHex(hex12); // portal (center-origin)
+    return portalPartsToGalactic(parts);               // → galactic (corner-origin)
 }
 
-function toWorldXYZ(g: { X: number; Y: number; Z: number }) {
-    // Convert galactic corner-origin -> centered world coords
-    const x = g.X - HALF_XZ;
-    const y = (g.Y - HALF_Y) * Y_STRETCH;
-    const z = g.Z - HALF_XZ;
-    return new THREE.Vector3(x, y, z);
+/** Build the best renderer *on the provided canvas* (WebGPU → WebGL) */
+async function createBestRendererOnCanvas(
+    canvas: HTMLCanvasElement,
+    width: number,
+    height: number
+): Promise<CompatibleRenderer | null> {
+    // 1) WebGPU
+    if ("gpu" in navigator) {
+        try {
+            const mod = (await import("three/examples/jsm/renderers/WebGPURenderer.js")) as unknown as {
+                WebGPURenderer: WebGPUCtor;
+            };
+            const webgpu = new mod.WebGPURenderer({ canvas });
+            await webgpu.init();
+            webgpu.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            webgpu.setSize(width, height);
+            return webgpu;
+        } catch {
+            /* fall through */
+        }
+    }
+
+    // Helper to try WebGL with certain attributes on the same canvas
+    const tryWebGL = (attrs: WebGLContextAttributes) => {
+        const ctx =
+            (canvas.getContext("webgl2", attrs) as WebGL2RenderingContext | null) ??
+            ((canvas.getContext("webgl", attrs) ||
+                canvas.getContext("experimental-webgl", attrs)) as WebGLRenderingContext | null);
+        if (!ctx) return null;
+
+        const renderer = new THREE.WebGLRenderer({ canvas, context: ctx });
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setSize(width, height);
+        return renderer;
+    };
+
+    // 2) Prefer high-perf WebGL
+    const perf = tryWebGL({
+        alpha: false,
+        antialias: true,
+        depth: true,
+        stencil: false,
+        premultipliedAlpha: false,
+        preserveDrawingBuffer: false,
+        powerPreference: "high-performance",
+        failIfMajorPerformanceCaveat: true,
+    });
+    if (perf) return perf;
+
+    // 3) Permissive WebGL
+    const safe = tryWebGL({
+        alpha: false,
+        antialias: true,
+        depth: true,
+        stencil: false,
+        premultipliedAlpha: false,
+        preserveDrawingBuffer: false,
+        powerPreference: "default",
+        failIfMajorPerformanceCaveat: false,
+    });
+    if (safe) return safe;
+
+    return null;
 }
 
 export default function GalaxyMap3D({
@@ -47,146 +115,188 @@ export default function GalaxyMap3D({
                                         background = 0x0b1220,
                                         showGrid = true,
                                         showBox = true,
+                                        onFpsAction,
+                                        yScale = 1, // ⬅️ keep Y unscaled by default
                                     }: Props) {
-    const containerRef = React.useRef<HTMLDivElement | null>(null);
-    const rafRef = React.useRef<number | null>(null);
-    const rendererRef = React.useRef<THREE.WebGLRenderer | null>(null);
+    const wrapRef = React.useRef<HTMLDivElement | null>(null);
+    const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
+
+    const rendererRef = React.useRef<CompatibleRenderer | null>(null);
     const sceneRef = React.useRef<THREE.Scene | null>(null);
     const cameraRef = React.useRef<THREE.PerspectiveCamera | null>(null);
     const controlsRef = React.useRef<OrbitControls | null>(null);
     const instancedRef = React.useRef<
         THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | null
     >(null);
+    const rafRef = React.useRef<number | null>(null);
+    const [unsupported, setUnsupported] = React.useState(false);
 
-    // init once
+    // FPS sampler refs
+    const onFpsRef  = React.useRef<Props["onFpsAction"]>(onFpsAction);
+    const lastTsRef = React.useRef<number>(performance.now());
+    const accMsRef  = React.useRef(0);
+    const framesRef = React.useRef(0);
+    const sampleMs  = 500;
+
+    React.useEffect(() => { onFpsRef.current = onFpsAction; }, [onFpsAction]);
+
+    // Init once
     React.useEffect(() => {
-        const container = containerRef.current!;
+        const wrap = wrapRef.current!;
+        const canvas = canvasRef.current!;
         const scene = new THREE.Scene();
         scene.background = new THREE.Color(background);
-
-        const renderer = new THREE.WebGLRenderer({antialias: true, alpha: false});
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-        renderer.setSize(container.clientWidth, height);
-        container.appendChild(renderer.domElement);
-
-        const camera = new THREE.PerspectiveCamera(55, container.clientWidth / height, 0.1, 20000);
-        camera.position.set(1200, 900, 1200);
-
-        const controls = new OrbitControls(camera, renderer.domElement);
-        controls.enableDamping = true;
-        controls.target.set(0, 0, 0);
-
-        // Helpers: grid (XZ) + axes + bounding box
-        if (showGrid) {
-            const grid = new THREE.GridHelper(4096, 16, 0x4b5563, 0x1f2937); // lines every 256 (4096/16)
-            grid.position.y = 0;
-            scene.add(grid);
-        }
-        const axes = new THREE.AxesHelper(800);
-        // X:red (east/west), Y:green (up/down), Z:blue (north/south)
-        scene.add(axes);
-
-        if (showBox) {
-            const box = new THREE.Box3(
-                new THREE.Vector3(-HALF_XZ, -HALF_Y * Y_STRETCH, -HALF_XZ),
-                new THREE.Vector3(+HALF_XZ, +HALF_Y * Y_STRETCH, +HALF_XZ)
-            );
-            const boxHelper = new THREE.Box3Helper(box, 0x374151);
-            scene.add(boxHelper);
-        }
-
         sceneRef.current = scene;
-        rendererRef.current = renderer;
-        cameraRef.current = camera;
-        controlsRef.current = controls;
 
-        // resize
-        const ro = new ResizeObserver(() => {
-            if (!containerRef.current || !rendererRef.current || !cameraRef.current) return;
-            const w = containerRef.current.clientWidth;
-            const h = height;
-            rendererRef.current.setSize(w, h);
-            cameraRef.current.aspect = w / h;
-            cameraRef.current.updateProjectionMatrix();
-        });
-        ro.observe(container);
+        let ro: ResizeObserver | null = null;
 
-        // animation loop
-        const tick = () => {
-            controls.update();
-            renderer.render(scene, camera);
+        (async () => {
+            const width = Math.max(1, Math.floor(wrap.clientWidth || wrap.getBoundingClientRect().width));
+            const r = await createBestRendererOnCanvas(canvas, width, height);
+            if (!r) {
+                setUnsupported(true);
+                return;
+            }
+            rendererRef.current = r;
+
+            if (process.env.NODE_ENV !== "production") logRendererInfo(r);
+
+            // Camera: Y extent is only 256, so a bit lower Y gives a nicer angle without distortion
+            const camera = new THREE.PerspectiveCamera(55, width / height, 0.1, 20000);
+            camera.position.set(1200, 450, 1200); // ⬅️ was 900; match the shorter vertical extent
+            cameraRef.current = camera;
+
+            const controls = new OrbitControls(camera, r.domElement);
+            controls.enableDamping = true;
+            controls.target.set(0, 0, 0);
+            controlsRef.current = controls;
+
+            // Helpers
+            if (showGrid) {
+                // XZ grid only (4096 size, 16 divisions → step 256)
+                const grid = new THREE.GridHelper(4096, 16, 0x4b5563, 0x1f2937);
+                grid.position.y = 0;
+                scene.add(grid);
+            }
+            scene.add(new THREE.AxesHelper(400)); // shorter Y axis for the thinner box
+
+            if (showBox) {
+                const box = new THREE.Box3(
+                    new THREE.Vector3(-HALF_XZ, -HALF_Y * yScale, -HALF_XZ),
+                    new THREE.Vector3(+HALF_XZ, +HALF_Y * yScale, +HALF_XZ)
+                );
+                scene.add(new THREE.Box3Helper(box, 0x374151));
+            }
+
+            // Resize
+            const measure = () => {
+                const w = Math.max(1, Math.floor(wrap.clientWidth || wrap.getBoundingClientRect().width));
+                r.setSize(w, height);
+                camera.aspect = w / height;
+                camera.updateProjectionMatrix();
+            };
+            requestAnimationFrame(measure);
+            ro = new ResizeObserver(measure);
+            ro.observe(wrap);
+
+            // Loop + FPS
+            const tick = (now: number) => {
+                const rr = rendererRef.current, cc = cameraRef.current, sc = sceneRef.current, ctl = controlsRef.current;
+                if (rr && cc && sc) {
+                    ctl?.update();
+                    rr.render(sc, cc);
+
+                    framesRef.current += 1;
+                    accMsRef.current += now - lastTsRef.current;
+                    lastTsRef.current = now;
+                    if (accMsRef.current >= sampleMs) {
+                        const fps = Math.round((framesRef.current * 1000) / accMsRef.current);
+                        onFpsRef.current?.(fps);
+                        framesRef.current = 0;
+                        accMsRef.current = 0;
+                    }
+                }
+                rafRef.current = requestAnimationFrame(tick);
+            };
+            lastTsRef.current = performance.now();
             rafRef.current = requestAnimationFrame(tick);
-        };
-        rafRef.current = requestAnimationFrame(tick);
+        })();
 
         return () => {
-            ro.disconnect();
+            if (ro) ro.disconnect();
             if (rafRef.current) cancelAnimationFrame(rafRef.current);
-            controls.dispose();
-            renderer.dispose();
-            container.removeChild(renderer.domElement);
-            // Dispose instanced mesh if present
+            controlsRef.current?.dispose();
+
             if (instancedRef.current) {
                 instancedRef.current.geometry.dispose();
-                (instancedRef.current.material as THREE.Material).dispose();
+                instancedRef.current.material.dispose();
             }
-        };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+            rendererRef.current?.dispose();
 
-    // plot points (rebuild instanced mesh when points change)
+            rendererRef.current = null;
+            sceneRef.current = null;
+            cameraRef.current = null;
+            controlsRef.current = null;
+            instancedRef.current = null;
+
+            framesRef.current = 0;
+            accMsRef.current = 0;
+        };
+         
+    }, [yScale, background, height, showBox, showGrid]);
+
+    // Plot/rebuild points when they change
     React.useEffect(() => {
         const scene = sceneRef.current;
         if (!scene) return;
 
-        // Remove any old instanced mesh
         if (instancedRef.current) {
             scene.remove(instancedRef.current);
             instancedRef.current.geometry.dispose();
-            (instancedRef.current.material as THREE.Material).dispose();
+            instancedRef.current.material.dispose();
             instancedRef.current = null;
         }
-
         if (!points.length) return;
 
-        const count = points.length;
         const geom = new THREE.SphereGeometry(10, 16, 16);
         const mat  = new THREE.MeshBasicMaterial({ color: 0xf59e0b, vertexColors: true });
-        const mesh = new THREE.InstancedMesh<
-            THREE.BufferGeometry,
-            THREE.MeshBasicMaterial
-        >(geom, mat, count);
+        const mesh = new THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>(geom, mat, points.length);
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
         const dummy = new THREE.Object3D();
-
         points.forEach((p, i) => {
-            let g;
-            if ("hex12" in p) g = galacticFromHex(p.hex12);
-            else g = p.galactic;
+            const g = "hex12" in p ? galacticFromHex(p.hex12) : p.galactic;
+            const x = g.X - HALF_XZ;
+            const y = (g.Y - HALF_Y) * yScale; // ⬅️ use param (default 1)
+            const z = g.Z - HALF_XZ;
 
-            const v = toWorldXYZ(g);
-            dummy.position.set(v.x, v.y, v.z);
+            dummy.position.set(x, y, z);
             dummy.updateMatrix();
-
-            if (p.color) {
-                const c = new THREE.Color(p.color);
-                mesh.setColorAt(i, c);
-                if (!Array.isArray(mesh.material)) {
-                    (mesh.material as THREE.MeshBasicMaterial).vertexColors = true;
-                }
-            }
-
             mesh.setMatrixAt(i, dummy.matrix);
+
+            if (p.color) mesh.setColorAt(i, new THREE.Color(p.color));
         });
 
         mesh.instanceMatrix.needsUpdate = true;
-        if (mesh.instanceColor) {
-            mesh.instanceColor.needsUpdate = true;
-        }
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+
         scene.add(mesh);
         instancedRef.current = mesh;
-    }, [points]);
+    }, [points, yScale]);
 
-    return <div ref={containerRef} style={{width: "100%", height}}/>;
+    if (unsupported) {
+        return (
+            <div className="flex items-center justify-center w-full" style={{ height }}>
+                <div className="text-xs md:text-sm text-slate-300 bg-slate-800/60 border border-slate-700 rounded p-3">
+                    3D map unavailable: your browser doesn’t support WebGPU/WebGL, or hardware acceleration is disabled.
+                </div>
+            </div>
+        );
+    }
+
+    return (
+        <div ref={wrapRef} style={{ width: "100%", height, position: "relative" }}>
+            <canvas ref={canvasRef} style={{ width: "100%", height: "100%", display: "block" }} />
+        </div>
+    );
 }
