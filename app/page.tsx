@@ -13,6 +13,8 @@ import PortalAddressDisplay from "@/app/components/PortalAddressDisplay";
 import GlyphKeypadPanel from "@/app/components/GlyphKeypadPanel";
 import AddressDetailsPanel from "@/app/components/AddressDetailsPanel";
 import GalaxyMap3D from "@/app/components/GalaxyMap3D";
+import MapCanvas from "@/app/components/galaxy/MapCanvas/MapCanvas";
+import { generateGalacticStars } from "@/app/components/galaxy/data/generateStars";
 
 export default function Page() {
     const [glyphs, setGlyphs] = useState<string[]>([]);
@@ -20,10 +22,12 @@ export default function Page() {
 
     // Tabs: calculator vs. map
     const [tab, setTab] = useState<"calc" | "map">("calc");
+    const [mapMode, setMapMode] = useState<"legacy" | "new">("legacy");
 
     // Selected galaxy (GG hex). Default: Euclid
     const [galaxyHex, setGalaxyHex] = useState<string>("00");
     const [fps, setFps] = useState<number | null>(null);
+    const [selectedId, setSelectedId] = useState<string | null>(null);
 
     // --- Sound plumbing (unchanged) -----------------------------------------
     const audioCtxRef = useRef<AudioContext | null>(null);
@@ -112,6 +116,7 @@ export default function Page() {
     // Convenience for the map: only plot when we have all 12 digits
     const haveFullAddress = glyphs.length === 12;
     const hex12 = haveFullAddress ? glyphs.join("") : null;
+    const [testStars] = useState(() => generateGalacticStars(6000, 1337));
 
     return (
         <div className="min-h-screen w-full text-slate-100 flex items-start justify-center p-3">
@@ -164,27 +169,52 @@ export default function Page() {
                             </div>
 
                             {/* Optional galaxy selector here too (kept in sync via galaxyHex) */}
-                            <div className="text-xs">
-                                Galaxy:
-                                <select
-                                    className="ml-2 bg-slate-900 border border-slate-700 rounded px-2 py-1"
-                                    value={galaxyHex}
-                                    onChange={(e) => setGalaxyHex(e.target.value)}
-                                >
-                                    {/* For now we only expose Euclid. Wire this to your GALAXY_LIST later. */}
-                                    <option value="00">Euclid (00)</option>
-                                </select>
+                            <div className="flex items-center gap-3">
+                                <div className="text-xs">
+                                    Galaxy:
+                                    <select
+                                        className="ml-2 bg-slate-900 border border-slate-700 rounded px-2 py-1"
+                                        value={galaxyHex}
+                                        onChange={(e) => setGalaxyHex(e.target.value)}
+                                    >
+                                        {/* For now we only expose Euclid. Wire this to your GALAXY_LIST later. */}
+                                        <option value="00">Euclid (00)</option>
+                                    </select>
+                                </div>
+                                <div className="text-xs">
+                                    Engine:
+                                    <select
+                                        className="ml-2 bg-slate-900 border border-slate-700 rounded px-2 py-1"
+                                        value={mapMode}
+                                        onChange={(e) => setMapMode(e.target.value as "legacy" | "new")}
+                                    >
+                                        <option value="legacy">GalaxyMap3D</option>
+                                        <option value="new">MapCanvas</option>
+                                    </select>
+                                </div>
                             </div>
                         </div>
 
-                        <GalaxyMap3D
-                            onFpsAction={setFps}
-                            height={460}
-                            points={hex12 ? [{ id: "current", hex12, color: "#22d3ee" }] : []}
-                        />
+                        {mapMode === "legacy" ? (
+                            <GalaxyMap3D
+                                onFpsAction={setFps}
+                                height={460}
+                                points={hex12 ? [{ id: "current", hex12, color: "#22d3ee" }] : []}
+                            />
+                        ) : (
+                            <MapCanvas
+                                height={460}
+                                onFpsAction={setFps}
+                                onStarClick={(id) => setSelectedId(id)}
+                                points={[
+                                  ...testStars,
+                                  ...(hex12 ? [{ id: "current", hex12, color: "#22d3ee" as const }] : []),
+                                ]}
+                            />
+                        )}
 
                         <div className="mt-2 text-[10px] md:text-xs text-slate-400">
-                            Tip: Map uses signal-booster (corner) coords and a centered galaxy box (no vertical scaling).
+                            Tip: Map uses signal-booster (corner) coords and a centered galaxy box (no vertical scaling). {selectedId ? `Selected: ${selectedId}` : ''}
                         </div>
                     </div>
                 )}

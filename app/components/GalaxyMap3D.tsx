@@ -2,13 +2,13 @@
 
 import * as React from "react";
 import * as THREE from "three";
-import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { parsePortalHex, portalPartsToGalactic, PortalParts } from "@/lib/util/coords";
-import { logRendererInfo } from "@/lib/util/rendererInfo";
+import {OrbitControls} from "three/examples/jsm/controls/OrbitControls.js";
+import {parsePortalHex, portalPartsToGalactic, PortalParts} from "@/lib/util/coords";
+import {logRendererInfo} from "@/lib/util/rendererInfo";
 
 /** Galaxy extents (signal-booster / corner origin) */
 const HALF_XZ = 2048; // X/Z are 0..4095 → centered at ±2048
-const HALF_Y  = 128;  // Y is 0..255   → centered at ±128
+const HALF_Y = 128;  // Y is 0..255   → centered at ±128
 
 type PointInput =
     | { id?: string; hex12: string; color?: string }
@@ -56,7 +56,7 @@ async function createBestRendererOnCanvas(
             const mod = (await import("three/examples/jsm/renderers/WebGPURenderer.js")) as unknown as {
                 WebGPURenderer: WebGPUCtor;
             };
-            const webgpu = new mod.WebGPURenderer({ canvas });
+            const webgpu = new mod.WebGPURenderer({canvas});
             await webgpu.init();
             webgpu.setPixelRatio(Math.min(window.devicePixelRatio, 2));
             webgpu.setSize(width, height);
@@ -74,7 +74,7 @@ async function createBestRendererOnCanvas(
                 canvas.getContext("experimental-webgl", attrs)) as WebGLRenderingContext | null);
         if (!ctx) return null;
 
-        const renderer = new THREE.WebGLRenderer({ canvas, context: ctx });
+        const renderer = new THREE.WebGLRenderer({canvas, context: ctx});
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.setSize(width, height);
         return renderer;
@@ -132,13 +132,15 @@ export default function GalaxyMap3D({
     const [unsupported, setUnsupported] = React.useState(false);
 
     // FPS sampler refs
-    const onFpsRef  = React.useRef<Props["onFpsAction"]>(onFpsAction);
+    const onFpsRef = React.useRef<Props["onFpsAction"]>(onFpsAction);
     const lastTsRef = React.useRef<number>(0);
-    const accMsRef  = React.useRef(0);
+    const accMsRef = React.useRef(0);
     const framesRef = React.useRef(0);
-    const sampleMs  = 500;
+    const sampleMs = 500;
 
-    React.useEffect(() => { onFpsRef.current = onFpsAction; }, [onFpsAction]);
+    React.useEffect(() => {
+        onFpsRef.current = onFpsAction;
+    }, [onFpsAction]);
 
     // Init once
     React.useEffect(() => {
@@ -201,7 +203,8 @@ export default function GalaxyMap3D({
 
             // Loop + FPS
             const tick = (now: number) => {
-                const rr = rendererRef.current, cc = cameraRef.current, sc = sceneRef.current, ctl = controlsRef.current;
+                const rr = rendererRef.current, cc = cameraRef.current, sc = sceneRef.current,
+                    ctl = controlsRef.current;
                 if (rr && cc && sc) {
                     ctl?.update();
                     rr.render(sc, cc);
@@ -243,7 +246,7 @@ export default function GalaxyMap3D({
             framesRef.current = 0;
             accMsRef.current = 0;
         };
-         
+
     }, [yScale, background, height, showBox, showGrid]);
 
     // Plot/rebuild points when they change
@@ -254,7 +257,7 @@ export default function GalaxyMap3D({
 
         // Immutable snapshot so downstream work can't observe later mutations.
         const pts: ReadonlyArray<PointInput> = points.map(p =>
-            "galactic" in p ? { ...p, galactic: { ...p.galactic } } : { ...p }
+            "galactic" in p ? {...p, galactic: {...p.galactic}} : {...p}
         );
 
         // Remove previous instanced mesh (dispose GPU resources)
@@ -267,7 +270,7 @@ export default function GalaxyMap3D({
         if (!pts.length) return;
 
         const geom = new THREE.SphereGeometry(10, 16, 16);
-        const mat  = new THREE.MeshBasicMaterial({ color: 0xf59e0b, vertexColors: true });
+        const mat = new THREE.MeshBasicMaterial({color: 0xf59e0b, vertexColors: true});
         const mesh = new THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>(
             geom,
             mat,
@@ -302,7 +305,7 @@ export default function GalaxyMap3D({
 
     if (unsupported) {
         return (
-            <div className="flex items-center justify-center w-full" style={{ height }}>
+            <div className="flex items-center justify-center w-full" style={{height}}>
                 <div className="text-xs md:text-sm text-slate-300 bg-slate-800/60 border border-slate-700 rounded p-3">
                     3D map unavailable: your browser doesn’t support WebGPU/WebGL, or hardware acceleration is disabled.
                 </div>
@@ -311,8 +314,8 @@ export default function GalaxyMap3D({
     }
 
     return (
-        <div ref={wrapRef} style={{ width: "100%", height, position: "relative" }}>
-            <canvas ref={canvasRef} style={{ width: "100%", height: "100%", display: "block" }} />
+        <div ref={wrapRef} style={{width: "100%", height, position: "relative"}}>
+            <canvas ref={canvasRef} style={{width: "100%", height: "100%", display: "block"}}/>
         </div>
     );
 }
