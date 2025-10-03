@@ -8,10 +8,12 @@ A Next.js + TypeScript app for working with No Man’s Sky glyph/portal addresse
 > - Galaxy dropdown powered by `GALAXY_LIST` (name + number + hex).
 > - Audio click FX (lazy‑loaded) + beautiful glyph keypad (square keys).
 > - 3D map with WebGPU → WebGL fallback, FPS reporting, instanced point markers.
+> - New map engine (WIP): static starfield as points of light (additive), star picking; IDs shown as `XXXX:YYYY:ZZZZ` (galactic hex coords).
 >
 > **Design choices**
 > - **Y scale = 1** (no ×16 stretch) so the scene matches in‑game proportions.
 > - Everything above the fold on desktop; buttons remain perfectly square.
+> - Star rendering (new engine): additive blending with constant pixel-size points (no size attenuation) for map readability; colors converted to linear from sRGB.
 
 ---
 
@@ -51,6 +53,15 @@ lib/
 public/
   audio/keyboard/mech/*            # Optional keypress fx (ogg/wav)
   fonts/NMS-Glyphs-Mono.(woff2|ttf)
+```
+
+Additional map engine (WIP):
+```
+app/components/galaxy/
+  MapCanvas/                      # React shell
+  engine/                         # Headless renderer + controls
+    SceneEngine.ts, CameraRig.ts, Layers/(Points|Grid|Box).ts
+  data/generateStars.ts           # Dev starfield generator
 ```
 
 ---
@@ -110,6 +121,17 @@ type Props = {
 - **FPS**: A lightweight sampler calls `onFpsAction(fps)`; the page renders it near the map title.
 
 ---
+
+## Map Engine (WIP)
+
+- Modes: Toggle between `GalaxyMap3D` (legacy) and `MapCanvas` (new engine) in the map tab header.
+- Stars: The new engine renders a static starfield as points of light (additive blending; constant pixel size) for visual testing. Data is generated once via `app/components/galaxy/data/generateStars.ts`.
+- Picking: Click a star to select it. Selected ID is shown as `XXXX:YYYY:ZZZZ` (galactic coords in hex).
+- FPS: Both engines report FPS in the header.
+
+Testing
+
+- Run unit tests: `npm test` (Vitest). Initial tests cover conversion helpers and loaders.
 
 ## WebGPU / WebGL notes
 
