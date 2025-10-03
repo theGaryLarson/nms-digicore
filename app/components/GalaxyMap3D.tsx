@@ -133,7 +133,7 @@ export default function GalaxyMap3D({
 
     // FPS sampler refs
     const onFpsRef  = React.useRef<Props["onFpsAction"]>(onFpsAction);
-    const lastTsRef = React.useRef<number>(performance.now());
+    const lastTsRef = React.useRef<number>(0);
     const accMsRef  = React.useRef(0);
     const framesRef = React.useRef(0);
     const sampleMs  = 500;
@@ -206,6 +206,7 @@ export default function GalaxyMap3D({
                     ctl?.update();
                     rr.render(sc, cc);
 
+                    if (lastTsRef.current === 0) lastTsRef.current = now;
                     framesRef.current += 1;
                     accMsRef.current += now - lastTsRef.current;
                     lastTsRef.current = now;
@@ -246,28 +247,42 @@ export default function GalaxyMap3D({
     }, [yScale, background, height, showBox, showGrid]);
 
     // Plot/rebuild points when they change
+    // Plot/rebuild points when they change
     React.useEffect(() => {
         const scene = sceneRef.current;
         if (!scene) return;
 
+        // Immutable snapshot so downstream work can't observe later mutations.
+        const pts: ReadonlyArray<PointInput> = points.map(p =>
+            "galactic" in p ? { ...p, galactic: { ...p.galactic } } : { ...p }
+        );
+
+        // Remove previous instanced mesh (dispose GPU resources)
         if (instancedRef.current) {
             scene.remove(instancedRef.current);
             instancedRef.current.geometry.dispose();
             instancedRef.current.material.dispose();
             instancedRef.current = null;
         }
-        if (!points.length) return;
+        if (!pts.length) return;
 
         const geom = new THREE.SphereGeometry(10, 16, 16);
         const mat  = new THREE.MeshBasicMaterial({ color: 0xf59e0b, vertexColors: true });
-        const mesh = new THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>(geom, mat, points.length);
+        const mesh = new THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>(
+            geom,
+            mat,
+            pts.length
+        );
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
         const dummy = new THREE.Object3D();
-        points.forEach((p, i) => {
+
+        // Use a plain for-loop to avoid extra closures flagged by the rule
+        for (let i = 0; i < pts.length; i += 1) {
+            const p = pts[i];
             const g = "hex12" in p ? galacticFromHex(p.hex12) : p.galactic;
             const x = g.X - HALF_XZ;
-            const y = (g.Y - HALF_Y) * yScale; // ⬅️ use param (default 1)
+            const y = (g.Y - HALF_Y) * yScale; // keep Y unscaled by default unless overridden
             const z = g.Z - HALF_XZ;
 
             dummy.position.set(x, y, z);
@@ -275,7 +290,7 @@ export default function GalaxyMap3D({
             mesh.setMatrixAt(i, dummy.matrix);
 
             if (p.color) mesh.setColorAt(i, new THREE.Color(p.color));
-        });
+        }
 
         mesh.instanceMatrix.needsUpdate = true;
         if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -283,6 +298,7 @@ export default function GalaxyMap3D({
         scene.add(mesh);
         instancedRef.current = mesh;
     }, [points, yScale]);
+
 
     if (unsupported) {
         return (
